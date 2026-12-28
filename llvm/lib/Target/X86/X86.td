@@ -499,6 +499,12 @@ def FeatureTaggedGlobals
           "Use an instruction sequence for taking the address of a global "
           "that allows a memory tag in the upper address bits.">;
 
+def FeatureLFIKernel
+    : SubtargetFeature<
+          "lfi-kernel", "HasLFIKernel", "true",
+          "Use %fs instead of %gs as the LFI sandbox base, for the code that runs "
+          "in the kernel">;
+
 // Control codegen mitigation against Straight Line Speculation vulnerability.
 def FeatureHardenSlsRet
     : SubtargetFeature<

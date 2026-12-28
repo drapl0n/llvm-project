@@ -32,6 +32,8 @@ static constexpr MCRegister LFICtxReg = X86::R15;
 
 // Segment register whose base always holds the sandbox base address.
 static constexpr MCRegister LFIBaseSeg = X86::GS;
+// The same with +lfi-kernel, because the kernel uses %gs for per-CPU data.
+static constexpr MCRegister LFIKernelBaseSeg = X86::FS;
 
 // Byte offset into the context register file (pointed to by R15) where the
 // thread pointer is stored.
@@ -88,6 +90,10 @@ static bool isWriteSegmentBase(unsigned Opcode) {
   case X86::WRFSBASE64:
   case X86::WRGSBASE:
   case X86::WRGSBASE64:
+  case X86::POPFS16:
+  case X86::POPFS64:
+  case X86::POPGS16:
+  case X86::POPGS64:
     return true;
   default:
     return false;
@@ -581,7 +587,7 @@ void X86::X86MCLFIRewriter::sandboxMemOperand(MCInst &Inst, int MemIdx) const {
   // zeroes) as the base for the rewritten addressing mode.
   bool GPRIndex = hasGPRIndex(Inst, MemIdx);
 
-  Segment.setReg(LFIBaseSeg);
+  Segment.setReg(BaseSeg);
   if (Base.getReg())
     Base.setReg(getReg32(Base.getReg()));
   else if (!GPRIndex)
@@ -895,6 +901,9 @@ void X86::X86MCLFIRewriter::doRewriteInst(const MCInst &Inst, MCStreamer &Out,
   if (!STI.hasFeature(X86::Is64Bit))
     return error(Inst, "LFI only supports 64-bit mode");
 
+  bool IsKernel = STI.hasFeature(X86::FeatureLFIKernel);
+  BaseSeg = IsKernel ? LFIKernelBaseSeg : LFIBaseSeg;
+
   // Hold a stand-alone prefix back, so it can be applied to the rewritten
   // instruction.
   if (isPrefix(Inst, *InstInfo)) {
@@ -910,7 +919,8 @@ void X86::X86MCLFIRewriter::doRewriteInst(const MCInst &Inst, MCStreamer &Out,
     return error(Inst, "unsupported lock prefix");
 
   if (mayModifyRegister(Inst, LFIBaseReg) ||
-      mayModifyRegister(Inst, LFICtxReg) || mayModifyRegister(Inst, LFIBaseSeg))
+      mayModifyRegister(Inst, LFICtxReg) || mayModifyRegister(Inst, LFIBaseSeg) ||
+      (IsKernel && mayModifyRegister(Inst, LFIKernelBaseSeg)))
     return error(Inst, "illegal modification of reserved LFI register");
 
   if (isWriteSegmentBase(Inst.getOpcode()))
@@ -935,9 +945,14 @@ void X86::X86MCLFIRewriter::doRewriteInst(const MCInst &Inst, MCStreamer &Out,
     return rewriteIndirectBranch(Inst, Out, STI);
   }
 
-  for (const MCOperand &Op : Inst)
-    if (Op.isReg() && Op.getReg() == LFIBaseSeg)
+  for (const MCOperand &Op : Inst) {
+    if (!Op.isReg())
+      continue;
+    if (Op.getReg() == LFIBaseSeg)
       return error(Inst, "invalid use of reserved segment register %gs");
+    if (IsKernel && Op.getReg() == LFIKernelBaseSeg)
+      return error(Inst, "invalid use of reserved segment register %fs");
+  }
 
   if (MCRegister StackReg = getWrittenStackReg(Inst))
     return rewriteStackModification(StackReg, Inst, Out, STI);

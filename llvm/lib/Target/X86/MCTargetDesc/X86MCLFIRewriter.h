@@ -103,6 +103,8 @@ private:
                                 MCStreamer &Out, const MCSubtargetInfo &STI);
   void rewriteLeave(const MCInst &Inst, MCStreamer &Out,
                     const MCSubtargetInfo &STI);
+
+  MCRegister BaseSeg;
 };
 
 } // namespace X86
